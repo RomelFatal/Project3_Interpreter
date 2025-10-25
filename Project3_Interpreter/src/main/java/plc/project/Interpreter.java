@@ -11,6 +11,8 @@
 package plc.project;
 
 // Packages needed for project to run properly
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -224,11 +226,30 @@ public class Interpreter implements Ast.Visitor<Environment.PlcObject> {
     // Part 8:
     @Override
     public Environment.PlcObject visit(Ast.Statement.For ast) {
-        // Determine whether or not the expression is iterable
+        // Execute the initialization statement once (if it exists)
+        visit(ast.getInitialization());
 
+        // Continue looping while the condition is true
+        while (requireType(Boolean.class, visit(ast.getCondition()))) {
+            try {
+                // Create a new scope for the loop body
+                scope = new Scope(scope);
 
+                // Execute each statement in the loop body
+                for (Ast.Statement statement : ast.getStatements()) {
+                    visit(statement);
+                }
+            } finally {
+                // Restore the previous scope
+                scope = scope.getParent();
+            }
 
-        throw new UnsupportedOperationException(); //TODO
+            // Execute the increment statement after the loop body
+            visit(ast.getIncrement());
+        }
+
+        // Return NIL value from the Environment object
+        return Environment.NIL;
     }
 //------------------------------------------ TEST PASSED ---------------------------------------------------
 
@@ -310,7 +331,145 @@ public class Interpreter implements Ast.Visitor<Environment.PlcObject> {
     // Part 13:
     @Override
     public Environment.PlcObject visit(Ast.Expression.Binary ast) {
-        throw new UnsupportedOperationException(); //TODO
+        String operator = ast.getOperator();
+
+        // Handle AND operator with short-circuit evaluation
+        if (operator.equals("AND")) {
+            Environment.PlcObject left = visit(ast.getLeft());
+            Boolean leftValue = requireType(Boolean.class, left);
+            if (!leftValue) {
+                return Environment.create(false);
+            }
+            Environment.PlcObject right = visit(ast.getRight());
+            Boolean rightValue = requireType(Boolean.class, right);
+            return Environment.create(rightValue);
+        }
+
+        // Handle OR operator with short-circuit evaluation
+        if (operator.equals("OR")) {
+            Environment.PlcObject left = visit(ast.getLeft());
+            Boolean leftValue = requireType(Boolean.class, left);
+            if (leftValue) {
+                return Environment.create(true);
+            }
+            Environment.PlcObject right = visit(ast.getRight());
+            Boolean rightValue = requireType(Boolean.class, right);
+            return Environment.create(rightValue);
+        }
+
+        // Evaluate both operands for all other operators
+        Environment.PlcObject left = visit(ast.getLeft());
+        Environment.PlcObject right = visit(ast.getRight());
+
+        // Handle comparison operators: <, <=, >, >=
+        if (operator.equals("<") || operator.equals("<=") || operator.equals(">") || operator.equals(">=")) {
+            Comparable<?> leftComp = requireType(Comparable.class, left);
+            Object rightValue = right.getValue();
+            
+            // Ensure right operand is the same type as left operand
+            if (!leftComp.getClass().equals(rightValue.getClass())) {
+                throw new RuntimeException("Expected type " + leftComp.getClass().getName() + 
+                                         ", received " + rightValue.getClass().getName() + ".");
+            }
+
+            @SuppressWarnings("unchecked")
+            int comparison = ((Comparable<Object>) leftComp).compareTo(rightValue);
+            
+            switch (operator) {
+                case "<":
+                    return Environment.create(comparison < 0);
+                case "<=":
+                    return Environment.create(comparison <= 0);
+                case ">":
+                    return Environment.create(comparison > 0);
+                case ">=":
+                    return Environment.create(comparison >= 0);
+            }
+        }
+
+        // Handle equality operators: ==, !=
+        if (operator.equals("==")) {
+            return Environment.create(Objects.equals(left.getValue(), right.getValue()));
+        }
+        if (operator.equals("!=")) {
+            return Environment.create(!Objects.equals(left.getValue(), right.getValue()));
+        }
+
+        // Handle addition/concatenation operator: +
+        if (operator.equals("+")) {
+            // If either operand is a String, concatenate
+            if (left.getValue() instanceof String || right.getValue() instanceof String) {
+                return Environment.create(left.getValue().toString() + right.getValue().toString());
+            }
+            // If left is BigInteger, right must also be BigInteger
+            if (left.getValue() instanceof BigInteger) {
+                BigInteger leftInt = requireType(BigInteger.class, left);
+                BigInteger rightInt = requireType(BigInteger.class, right);
+                return Environment.create(leftInt.add(rightInt));
+            }
+            // If left is BigDecimal, right must also be BigDecimal
+            if (left.getValue() instanceof BigDecimal) {
+                BigDecimal leftDec = requireType(BigDecimal.class, left);
+                BigDecimal rightDec = requireType(BigDecimal.class, right);
+                return Environment.create(leftDec.add(rightDec));
+            }
+            throw new RuntimeException("Invalid operand types for +");
+        }
+
+        // Handle subtraction operator: -
+        if (operator.equals("-")) {
+            if (left.getValue() instanceof BigInteger) {
+                BigInteger leftInt = requireType(BigInteger.class, left);
+                BigInteger rightInt = requireType(BigInteger.class, right);
+                return Environment.create(leftInt.subtract(rightInt));
+            }
+            if (left.getValue() instanceof BigDecimal) {
+                BigDecimal leftDec = requireType(BigDecimal.class, left);
+                BigDecimal rightDec = requireType(BigDecimal.class, right);
+                return Environment.create(leftDec.subtract(rightDec));
+            }
+            throw new RuntimeException("Invalid operand types for -");
+        }
+
+        // Handle multiplication operator: *
+        if (operator.equals("*")) {
+            if (left.getValue() instanceof BigInteger) {
+                BigInteger leftInt = requireType(BigInteger.class, left);
+                BigInteger rightInt = requireType(BigInteger.class, right);
+                return Environment.create(leftInt.multiply(rightInt));
+            }
+            if (left.getValue() instanceof BigDecimal) {
+                BigDecimal leftDec = requireType(BigDecimal.class, left);
+                BigDecimal rightDec = requireType(BigDecimal.class, right);
+                return Environment.create(leftDec.multiply(rightDec));
+            }
+            throw new RuntimeException("Invalid operand types for *");
+        }
+
+        // Handle division operator: /
+        if (operator.equals("/")) {
+            if (left.getValue() instanceof BigInteger) {
+                BigInteger leftInt = requireType(BigInteger.class, left);
+                BigInteger rightInt = requireType(BigInteger.class, right);
+                // Check for division by zero
+                if (rightInt.equals(BigInteger.ZERO)) {
+                    throw new RuntimeException("Division by zero");
+                }
+                return Environment.create(leftInt.divide(rightInt));
+            }
+            if (left.getValue() instanceof BigDecimal) {
+                BigDecimal leftDec = requireType(BigDecimal.class, left);
+                BigDecimal rightDec = requireType(BigDecimal.class, right);
+                // Check for division by zero
+                if (rightDec.equals(BigDecimal.ZERO)) {
+                    throw new RuntimeException("Division by zero");
+                }
+                return Environment.create(leftDec.divide(rightDec, java.math.RoundingMode.HALF_EVEN));
+            }
+            throw new RuntimeException("Invalid operand types for /");
+        }
+
+        throw new RuntimeException("Unknown operator: " + operator);
     }
 //------------------------------------------ TEST PASSED ---------------------------------------------------
 
